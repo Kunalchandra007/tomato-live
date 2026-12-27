@@ -9,4 +9,4 @@ COPY alembic.ini .
 COPY scripts scripts
 COPY tests tests
 USER tomato
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --loop uvloop --no-access-log"]
+CMD ["python", "scripts/start.py"]

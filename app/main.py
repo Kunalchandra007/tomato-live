@@ -10,7 +10,7 @@ from app.config import settings
 from app.modules import auth, eval, orders, payments, riders
 from app.modules import admin, support
 from app.modules.tracking import sse
-from app.modules.dispatch import sweeper, worker
+from app.modules.dispatch.runtime import supervise
 
 
 @asynccontextmanager
@@ -18,8 +18,7 @@ async def lifespan(app):
     await auth.seed_admin()
     tasks = []
     if settings.run_worker:
-        tasks = [asyncio.create_task(worker.consume(i)) for i in range(10)]
-        tasks.append(asyncio.create_task(sweeper.run()))
+        tasks.append(asyncio.create_task(supervise()))
     try:
         yield
     finally:

@@ -3,6 +3,8 @@ from datetime import timedelta
 from sqlalchemy import select, update, func
 
 from app.config import settings
+from app.redis import redis
+from redis.exceptions import RedisError
 from app.db import Session
 from app.errors import Problem
 from app.models import Order, Offer, OrderEvent, Rider, uid
@@ -20,10 +22,25 @@ def waiting():
 
 
 async def requeue_waiting():
+    try:
+        if not await redis.set("dispatch:scan", "1", nx=True, px=250):
+            return
+    except RedisError:
+        return
     async with Session() as db:
         ids = (await db.scalars(waiting())).all()
-    for oid in ids:
-        await enqueue(oid, retry=True)
+    if ids:
+        try:
+            await redis.eval("""
+                for _, id in ipairs(ARGV) do
+                    if redis.call('SET','dispatch:retry:'..id,1,'NX','EX',2) then
+                        redis.call('XADD',KEYS[1],'MAXLEN','~',100000,'*','order_id',id)
+                    end
+                end
+                return #ARGV
+            """, 1, "dispatch:jobs", *ids)
+        except RedisError:
+            return
 
 
 async def dispatch(order_id):
