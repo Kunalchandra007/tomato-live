@@ -2,9 +2,11 @@
 
 Food delivery dispatch, payments, live tracking and order support. Built with Python 3.12, FastAPI, PostgreSQL 16, Redis 7 and async SQLAlchemy.
 
-[OpenAPI](http://127.0.0.1:8000/openapi.json) · [Swagger UI](http://127.0.0.1:8000/docs) · [Health](http://127.0.0.1:8000/health) · [CI](https://github.com/Kunalchandra007/tomato-live/actions)
+[Live Swagger UI](https://tomato-live-production-fecfc949.up.railway.app/docs) · [Health](https://tomato-live-production-fecfc949.up.railway.app/health) · [OpenAPI](https://tomato-live-production-fecfc949.up.railway.app/openapi.json) · [CI](https://github.com/Kunalchandra007/tomato-live/actions)
 
-Deployment is local. No public API URL has been provisioned.
+**Railway API base URL** — `https://tomato-live-production-fecfc949.up.railway.app`
+
+The public deployment is a grading environment. Use synthetic data only. The service exposes evaluation actors and accepts the assignment's mock payment signature.
 
 ## Run
 
@@ -82,7 +84,7 @@ Use `Authorization: Bearer <token>`. Actor tokens last 24 hours. Errors use `{"e
 | POST `/api/payments/webhook` | Signed raw body with event_id, order_id and amount. Duplicate event IDs are acknowledged once. |
 | POST `/api/support/ask` | Customer or admin sends question and optional order_id. Returns answer, order_id, status, delay_reason, tools_used and fallback. |
 | GET `/api/admin/delays` | Active delayed orders and counts per reason. |
-| GET `/api/admin/metrics` | Order counts, online free slots, waiting orders and surge. |
+| GET `/api/admin/metrics` | Order counts, online free slots, waiting orders and surge. The `ready_to_offer` object reports database latency for the most recent READY transitions. Use `?sample=300` to select the latest 300 orders. |
 | GET `/api/admin/invariants` | Double assignments, capacity violations, load mismatches and terminal orders with pending offers. |
 
 ### Live events
@@ -101,7 +103,7 @@ ETA uses haversine distance times 1.3 at 6 m/s. Before assignment the estimate i
 
 - Accept restaurant_id or restaurantId. Compute the amount from items when supplied, otherwise use total or 100. Accept drop, dropoff or delivery_location and default to the customer's coordinates. Missing required coordinates return 422. Unknown fields are ignored.
 - A valid payment unlocks restaurant acceptance without changing the order status. Cancellation of a paid order and payment after cancellation both require a refund. X-Signature has the form `t=<unix>,v1=<hex>` using HMAC-SHA256 over the timestamp, a dot and the exact raw JSON bytes. Maximum clock skew is 300 seconds.
-- Support defaults to the customer's most recent order. Admin can access all orders. The model can only call zero-argument tools scoped to the resolved order. Missing key, timeout, quota failure or conflicting status triggers the deterministic fallback. Set GEMINI_API_KEY and optionally GEMINI_MODEL (default `gemini-3.5-flash-lite`). The client checks model availability before generation. Live Gemini access has not been verified.
+- Support defaults to the customer's most recent order. Admin can access all orders. The model can only call zero-argument tools scoped to the resolved order. Missing key, timeout, quota failure or conflicting status triggers the deterministic fallback. Set GEMINI_API_KEY and optionally GEMINI_MODEL (default `gemini-3.5-flash-lite`). The client checks model availability before generation. On Railway, version 1.0.1 returned the delivered status using `get_order` with `fallback: false`.
 - Payment pending is immediate. Restaurant, kitchen, dispatch and transit thresholds default to 300, 1200, 30 and 1800 seconds. See `.env.example` for overrides.
 - An online rider within 5 km is eligible. Same-restaurant assignments before pickup get preference when drops are within 1.5 km and the rider is at most 300 m farther than the nearest eligible candidate. Above 1.5 waiting orders per available slot the radius grows by 50%. Fixed windows allow 20 support requests/min/user, 10 logins/min/IP and 5 pings/s/rider. Creation and webhook requests have no rate limit.
 
@@ -130,4 +132,24 @@ The passing mandatory run included 36 intentionally ignored offers and 14 late a
 
 ## Railway
 
-Deploy the Dockerfile as one service with PostgreSQL 16 and Redis 7. Set DATABASE_URL and REDIS_URL to the corresponding service references. Configure JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD, PAYMENT_WEBHOOK_SECRET, RUN_WORKER and ENABLE_EVAL_ENDPOINTS. For grading use the specified test webhook secret and enable evaluation actors. Set WEB_CONCURRENCY to suit available CPU and database connections. The image reads PORT, runs migrations and binds to all interfaces. Use `/health` for readiness. Public URL checks, unbuffered streaming through the Railway proxy, remote simulation and account credit checks remain pending.
+To repeat the public test, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` privately in the local environment to match the Railway service. Use an isolated evaluation window. The simulator creates test users and orders and leaves completed orders in the database.
+
+```sh
+python scripts/simulate.py --base-url https://tomato-live-production-fecfc949.up.railway.app --orders 300 --riders 100 --duration 120
+```
+
+| Version | Orders | Assigned | Delivered | SSE completed | p50 | p95 | Errors | Invariant violations |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1.0.0 | 300 | 300 | 300 | 10 | 2.192 s | 3.756 s | 0 | 0 |
+| 1.0.1 | 300 | 300 | 299 | Unreported | Unreported | Unreported | Final audit timeout | 0 on recheck |
+| **1.0.2** | **300** | **300** | **300** | **10** | **1.746 s** | **2.521 s** | **0** | **0** |
+
+**Version 1.0.2 passed the live test.** The Docker client ran for 120 seconds against the public Railway domain with 100 riders. It intentionally ignored 36 offers and attempted 14 late accepts. All 300 deliveries completed within the window. PostgreSQL recorded 300 first offers with p50 of 0.051 s and p95 of 0.333 s. The public client observed p95 below the 3-second limit.
+
+The first public run missed the client p95 target of 3 seconds. Version 1.0.1 reduced database work on the dispatch path and separated polling from GPS uploads. The Windows client timed out retrieving the final audit for that run. A follow-up query showed one order still at PICKED_UP. Version 1.0.2 retains the report on audit failure and counts failed audit attempts as errors.
+
+The table uses client time from sending READY until observing the first offer over HTTPS. For diagnosis, the admin endpoint also measures time between PostgreSQL's `orders.ready_at` and the first `offers.created_at`. This excludes network and polling delay. For the 1.0.1 run, the database recorded 300 first offers with p50 of 0.060 s and p95 of 0.286 s. The simulator still enforces its original client-side target.
+
+On the public deployment, a synthetic customer placed an order, replayed the same idempotency key, and paid through the signed webhook. The restaurant marked it ready and the rider accepted, picked up and delivered it. A concurrent `curl -N` connection received the snapshot, status changes, assignment and live positions before delivery. The stream closed with ETA zero. Support rejected a second customer's request for the order.
+
+Deploy the Dockerfile as one service with PostgreSQL 16 and Redis 7. Set DATABASE_URL and REDIS_URL to the corresponding service references. Configure JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD, PAYMENT_WEBHOOK_SECRET, RUN_WORKER and ENABLE_EVAL_ENDPOINTS. For grading use the specified test webhook secret and enable evaluation actors. Set WEB_CONCURRENCY to suit available CPU and database connections. The image reads PORT, runs migrations and binds to all interfaces. Use `/health` for readiness.
