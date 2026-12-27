@@ -26,3 +26,5 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m alembic upgrade head
       - run: python -m pytest -q
+        env:
+          RACE_RUNS: '20'
