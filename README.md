@@ -36,6 +36,8 @@ The API is bound to localhost on port 8000. PostgreSQL and Redis bind to localho
 
 ## Architecture
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the order sequence, concurrency guarantees, tracking data flow and failure recovery.
+
 ```mermaid
 flowchart LR
   Client --> API[FastAPI]
