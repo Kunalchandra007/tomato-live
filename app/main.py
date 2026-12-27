@@ -8,7 +8,7 @@ from app.redis import redis
 from app.errors import install_errors, Problem
 from app.config import settings
 from app.modules import auth, eval, orders, payments, riders
-from app.modules import admin
+from app.modules import admin, support
 from app.modules.tracking import sse
 from app.modules.dispatch import sweeper, worker
 
@@ -37,6 +37,7 @@ app.include_router(orders.router)
 app.include_router(payments.router)
 app.include_router(riders.router)
 app.include_router(admin.router)
+app.include_router(support.router)
 app.include_router(sse.router)
 if settings.enable_eval_endpoints:
     app.include_router(eval.router)

@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     admin_password: str | None = None
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-3.5-flash-lite"
+    restaurant_wait_seconds: int = 300
+    kitchen_seconds: int = 1200
+    dispatch_wait_seconds: int = 30
+    transit_seconds: int = 1800
 
     @field_validator("database_url")
     @classmethod
