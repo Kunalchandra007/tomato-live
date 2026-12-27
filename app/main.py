@@ -5,10 +5,13 @@ from sqlalchemy import text
 from app.db import engine
 from app.redis import redis
 from app.errors import install_errors, Problem
+from app.config import settings
+from app.modules import auth, eval
 
 
 @asynccontextmanager
 async def lifespan(app):
+    await auth.seed_admin()
     try:
         yield
     finally:
@@ -18,6 +21,9 @@ async def lifespan(app):
 
 app = FastAPI(title="Tomato Live", version="1.0.0", lifespan=lifespan, redirect_slashes=False)
 install_errors(app)
+app.include_router(auth.router)
+if settings.enable_eval_endpoints:
+    app.include_router(eval.router)
 
 
 @app.get("/health")
