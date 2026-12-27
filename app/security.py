@@ -1,11 +1,11 @@
 import asyncio
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError, InvalidHashError
+from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
@@ -23,9 +23,11 @@ class Actor(BaseModel):
 
 
 def token(user):
-    return jwt.encode({"sub": user.id, "role": user.role,
-                       "exp": datetime.now(UTC) + timedelta(hours=24)},
-                      settings.jwt_secret, algorithm="HS256")
+    return jwt.encode(
+        {"sub": user.id, "role": user.role, "exp": datetime.now(UTC) + timedelta(hours=24)},
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
 
 
 async def authenticate(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -33,8 +35,12 @@ async def authenticate(request: Request, creds: HTTPAuthorizationCredentials | N
     if not value and request.url.path.endswith("/track"):
         value = request.query_params.get("token")
     try:
-        claims = jwt.decode(value or "", settings.jwt_secret, algorithms=["HS256"],
-                            options={"require": ["exp", "sub", "role"]})
+        claims = jwt.decode(
+            value or "",
+            settings.jwt_secret,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "role"]},
+        )
         return Actor(id=str(UUID(claims["sub"])), role=claims["role"])
     except (jwt.PyJWTError, ValueError, TypeError):
         raise Problem(401, "UNAUTHORIZED")

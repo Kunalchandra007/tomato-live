@@ -1,9 +1,12 @@
 """Elect one worker supervisor across API processes sharing the database."""
+
 import asyncio
 import logging
 
 from sqlalchemy import text
+
 from app.db import engine
+
 from . import sweeper, worker
 
 

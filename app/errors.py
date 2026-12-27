@@ -18,13 +18,23 @@ class Problem(Exception):
 def install_errors(app):
     @app.exception_handler(Problem)
     async def problem(request: Request, exc: Problem):
-        return JSONResponse({"error": {"code": exc.code, "message": exc.message,
-                                       "details": exc.details, "request_id": str(uuid4())}},
-                            status_code=exc.status)
+        return JSONResponse(
+            {
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "details": exc.details,
+                    "request_id": str(uuid4()),
+                }
+            },
+            status_code=exc.status,
+        )
 
     @app.exception_handler(HTTPException)
     async def http(request, exc):
-        code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 401: "UNAUTHORIZED"}.get(exc.status_code, "HTTP_ERROR")
+        code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 401: "UNAUTHORIZED"}.get(
+            exc.status_code, "HTTP_ERROR"
+        )
         return await problem(request, Problem(exc.status_code, code, str(exc.detail)))
 
     @app.exception_handler(RequestValidationError)

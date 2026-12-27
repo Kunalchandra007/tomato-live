@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from sqlalchemy import insert
 
 from app.db import Session
-from app.models import User, Rider, uid
+from app.models import Rider, User, uid
 from app.schemas import Actors
 from app.security import token
 
@@ -15,9 +15,14 @@ router = APIRouter(tags=["Evaluation"])
 def nearby(center, meters):
     angle = random.uniform(0, math.tau)
     radius = random.random() ** 0.5 * meters / 111_320
-    return dict(lat=max(-90, min(90, center.lat + radius * math.sin(angle))),
-                lng=(center.lng + radius * math.cos(angle) /
-                     max(0.001, math.cos(math.radians(center.lat))) + 180) % 360 - 180)
+    return dict(
+        lat=max(-90, min(90, center.lat + radius * math.sin(angle))),
+        lng=(
+            center.lng + radius * math.cos(angle) / max(0.001, math.cos(math.radians(center.lat))) + 180
+        )
+        % 360
+        - 180,
+    )
 
 
 @router.post("/api/eval/actors")

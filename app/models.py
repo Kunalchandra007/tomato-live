@@ -1,5 +1,18 @@
 from uuid import uuid4
-from sqlalchemy import CheckConstraint, Column, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, func, text
+
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase
 
@@ -23,7 +36,9 @@ def timestamp():
 class User(Base):
     __tablename__ = "users"
     id = pk()
-    role = Column(String, CheckConstraint("role in ('customer','restaurant','rider','admin')"), nullable=False)
+    role = Column(
+        String, CheckConstraint("role in ('customer','restaurant','rider','admin')"), nullable=False
+    )
     email = Column(String, unique=True)
     password_hash = Column(String)
     lat = Column(Float)
@@ -46,8 +61,12 @@ class Order(Base):
     restaurant_id = Column(ForeignKey("users.id"), nullable=False)
     rider_id = Column(ForeignKey("riders.user_id"), index=True)
     status = Column(String, nullable=False, server_default="PLACED", index=True)
-    payment_status = Column(String, CheckConstraint("payment_status in ('PENDING','PAID','REFUND_REQUIRED')"),
-                            nullable=False, server_default="PENDING")
+    payment_status = Column(
+        String,
+        CheckConstraint("payment_status in ('PENDING','PAID','REFUND_REQUIRED')"),
+        nullable=False,
+        server_default="PENDING",
+    )
     total = Column(Numeric(12, 2), nullable=False)
     items = Column(JSONB, nullable=False)
     pickup_lat = Column(Float, nullable=False)
@@ -68,8 +87,12 @@ class Offer(Base):
     id = pk()
     order_id = Column(ForeignKey("orders.id"), nullable=False)
     rider_id = Column(ForeignKey("riders.user_id"), nullable=False, index=True)
-    status = Column(String, CheckConstraint("status in ('PENDING','ACCEPTED','EXPIRED','CANCELLED')"),
-                    nullable=False, server_default="PENDING")
+    status = Column(
+        String,
+        CheckConstraint("status in ('PENDING','ACCEPTED','EXPIRED','CANCELLED')"),
+        nullable=False,
+        server_default="PENDING",
+    )
     created_at = timestamp()
     expires_at = Column(DateTime(timezone=True), nullable=False)
     __table_args__ = (

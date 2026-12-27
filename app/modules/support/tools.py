@@ -1,8 +1,10 @@
 from sqlalchemy import select
+
 from app.db import Session
 from app.errors import Problem
 from app.models import Order, OrderEvent
 from app.modules.tracking.sse import current
+
 from .delay import reasons
 
 
@@ -16,14 +18,21 @@ async def bind(user, order_id):
         order = await db.scalar(query.order_by(Order.placed_at.desc()).limit(1))
         if not order:
             raise Problem(404, "ORDER_NOT_FOUND")
-        timeline = list(await db.scalars(select(OrderEvent).where(
-            OrderEvent.order_id == order.id).order_by(OrderEvent.at)))
+        timeline = list(
+            await db.scalars(
+                select(OrderEvent).where(OrderEvent.order_id == order.id).order_by(OrderEvent.at)
+            )
+        )
         reason = (await reasons(db, [order]))[order.id]
     tracking = await current(order)
 
     def get_order():
         """Return the authoritative status, payment state and total."""
-        return {"status": order.status, "payment_status": order.payment_status, "total": float(order.total)}
+        return {
+            "status": order.status,
+            "payment_status": order.payment_status,
+            "total": float(order.total),
+        }
 
     def get_timeline():
         """Return the history of order events."""

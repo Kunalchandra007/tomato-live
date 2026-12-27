@@ -1,16 +1,18 @@
 import asyncio
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from sqlalchemy import text
 
-from app.db import engine
-from app.redis import redis
-from app.errors import install_errors, Problem
 from app.config import settings
-from app.modules import auth, eval, orders, payments, riders
-from app.modules import admin, support
-from app.modules.tracking import sse
+from app.db import engine
+from app.errors import Problem, install_errors
+from app.modules import admin, auth, eval, payments, support
 from app.modules.dispatch.runtime import supervise
+from app.modules.orders import routes as orders
+from app.modules.riders import routes as riders
+from app.modules.tracking import sse
+from app.redis import redis
 
 
 @asynccontextmanager

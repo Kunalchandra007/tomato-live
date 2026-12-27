@@ -2,18 +2,22 @@ import asyncio
 import time
 from uuid import uuid4
 
-from sqlalchemy import select, func
+from conftest import auth
+from sqlalchemy import func, select
+
 from app.db import Session
 from app.models import Order, PaymentEvent, User, uid
 from app.modules.orders.state_machine import RULES
 from app.security import token
-from conftest import auth
 from scripts.pay import signed
 
 
 async def place(client, actors, key=None, **values):
-    return await client.post("/api/orders", headers={**auth(actors["customers"][0]), "Idempotency-Key": key or uid()},
-                             json={"restaurantId": actors["restaurants"][0]["id"], **values})
+    return await client.post(
+        "/api/orders",
+        headers={**auth(actors["customers"][0]), "Idempotency-Key": key or uid()},
+        json={"restaurantId": actors["restaurants"][0]["id"], **values},
+    )
 
 
 async def change(client, oid, target, actor):
@@ -30,8 +34,10 @@ async def ready(client, actors):
 
 async def test_idempotency(client, actors):
     item = {"name": "tea", "qty": 2, "price": 10.25}
-    responses = await asyncio.gather(*(place(client, actors, "repeat", items=[item], total=9) for _ in range(20)))
-    assert sorted(r.status_code for r in responses) == [200]*19 + [201]
+    responses = await asyncio.gather(
+        *(place(client, actors, "repeat", items=[item], total=9) for _ in range(20))
+    )
+    assert sorted(r.status_code for r in responses) == [200] * 19 + [201]
     assert len({r.json()["id"] for r in responses}) == 1
     assert all(r.json()["total"] == 20.5 for r in responses)
     async with Session() as db:
@@ -45,10 +51,18 @@ async def test_pairs(client, actors):
     rider = actors["riders"][0]
     roles = {"customer": actors["customers"][0], "restaurant": actors["restaurants"][0], "rider": rider}
     statuses = ("PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED")
-    expected = {("PLACED","ACCEPTED"), ("ACCEPTED","READY"), ("READY","PICKED_UP"),
-                ("PICKED_UP","DELIVERED"), ("PLACED","CANCELLED"), ("ACCEPTED","CANCELLED"), ("READY","CANCELLED")}
+    expected = {
+        ("PLACED", "ACCEPTED"),
+        ("ACCEPTED", "READY"),
+        ("READY", "PICKED_UP"),
+        ("PICKED_UP", "DELIVERED"),
+        ("PLACED", "CANCELLED"),
+        ("ACCEPTED", "CANCELLED"),
+        ("READY", "CANCELLED"),
+    }
     assert set(RULES) == expected
     from app.models import Rider
+
     for source in statuses:
         for target in statuses:
             oid = (await place(client, actors)).json()["id"]
@@ -68,7 +82,9 @@ async def test_pairs(client, actors):
                     assert result.json()["payment_status"] == "REFUND_REQUIRED"
             else:
                 result = await change(client, oid, target, admin)
-                assert result.status_code == 409 and result.json()["error"]["code"] == "ILLEGAL_TRANSITION"
+                assert (
+                    result.status_code == 409 and result.json()["error"]["code"] == "ILLEGAL_TRANSITION"
+                )
 
 
 async def test_webhook(client, actors):
@@ -80,11 +96,12 @@ async def test_webhook(client, actors):
     valid = signed(oid, 100)
     for kwargs, status, code in [
         ({}, 401, "INVALID_SIGNATURE"),
-        ({"headers":{"X-Signature":"t=5,v1="+"a"*64}}, 401, "INVALID_SIGNATURE"),
-        ({**valid,"content":valid["content"]+b" "},401,"INVALID_SIGNATURE"),
-        (signed(oid, 100, timestamp=int(time.time())-310),400,"STALE_SIGNATURE"),
-        (signed(oid, 99),422,"AMOUNT_MISMATCH"),
-        (signed(str(uuid4()), 100),404,"ORDER_NOT_FOUND")]:
+        ({"headers": {"X-Signature": "t=5,v1=" + "a" * 64}}, 401, "INVALID_SIGNATURE"),
+        ({**valid, "content": valid["content"] + b" "}, 401, "INVALID_SIGNATURE"),
+        (signed(oid, 100, timestamp=int(time.time()) - 310), 400, "STALE_SIGNATURE"),
+        (signed(oid, 99), 422, "AMOUNT_MISMATCH"),
+        (signed(str(uuid4()), 100), 404, "ORDER_NOT_FOUND"),
+    ]:
         response = await client.post(path, **kwargs)
         assert response.status_code == status and response.json()["error"]["code"] == code
     async with Session() as db:
@@ -95,4 +112,6 @@ async def test_webhook(client, actors):
     cancelled = (await place(client, actors)).json()["id"]
     assert (await change(client, cancelled, "CANCELLED", restaurant)).status_code == 200
     assert (await client.post(path, **signed(cancelled, 100))).status_code == 200
-    assert (await client.get("/api/orders/"+cancelled, headers=auth(restaurant))).json()["payment_status"] == "REFUND_REQUIRED"
+    assert (await client.get("/api/orders/" + cancelled, headers=auth(restaurant))).json()[
+        "payment_status"
+    ] == "REFUND_REQUIRED"

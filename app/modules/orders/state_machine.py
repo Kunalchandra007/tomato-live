@@ -1,6 +1,7 @@
-from sqlalchemy import select, update, func
+from sqlalchemy import func, select, update
+
 from app.errors import Problem
-from app.models import Order, OrderEvent, Offer, Rider
+from app.models import Offer, Order, OrderEvent, Rider
 
 RULES = {
     ("PLACED", "ACCEPTED"): ("restaurant",),
@@ -43,8 +44,9 @@ async def transition(db, order_id, target, user):
     if target == "CANCELLED":
         if order.payment_status == "PAID":
             order.payment_status = "REFUND_REQUIRED"
-        offer = await db.scalar(select(Offer).where(
-            Offer.order_id == order_id, Offer.status == "PENDING").with_for_update())
+        offer = await db.scalar(
+            select(Offer).where(Offer.order_id == order_id, Offer.status == "PENDING").with_for_update()
+        )
         if offer:
             offer.status = "CANCELLED"
             await release(db, offer.rider_id)

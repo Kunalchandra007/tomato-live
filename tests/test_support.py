@@ -1,6 +1,7 @@
-from app.modules.support.agent import valid
 from conftest import auth
 from test_orders import place
+
+from app.modules.support.agent import valid
 
 
 async def test_support(client, actors):

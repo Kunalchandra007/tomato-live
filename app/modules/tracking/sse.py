@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from uuid import UUID
@@ -14,6 +13,7 @@ from app.models import Order
 from app.modules.orders.state_machine import authorize
 from app.redis import redis
 from app.security import Current
+
 from .eta import route, snapshot
 
 router = APIRouter(tags=["Tracking"])
@@ -26,9 +26,13 @@ def frame(kind, data):
 
 async def active(rider_id):
     async with Session() as db:
-        return list(await db.scalars(select(Order).where(
-            Order.rider_id == rider_id, Order.status.in_(["READY", "PICKED_UP"])
-        ).order_by(Order.assigned_at, Order.id)))
+        return list(
+            await db.scalars(
+                select(Order)
+                .where(Order.rider_id == rider_id, Order.status.in_(["READY", "PICKED_UP"]))
+                .order_by(Order.assigned_at, Order.id)
+            )
+        )
 
 
 async def current(order):
@@ -54,8 +58,10 @@ async def publish(order, kind):
                 for i, item in enumerate(live):
                     lat, lng, remaining = route(item, live[:i])
                     pipe.sadd(f"rider:{rid}:orders", item.id)
-                    pipe.hset(f"order:{item.id}:route", mapping={
-                        "status": item.status, "lat": lat, "lng": lng, "remaining": remaining})
+                    pipe.hset(
+                        f"order:{item.id}:route",
+                        mapping={"status": item.status, "lat": lat, "lng": lng, "remaining": remaining},
+                    )
                     if item.id == order.id:
                         earlier = live[:i]
                 await pipe.execute()
@@ -93,5 +99,8 @@ async def track(id: UUID, user: Current):
         if not order:
             raise Problem(404, "ORDER_NOT_FOUND")
         authorize(order, user, ("customer",))
-    return StreamingResponse(stream(order.id), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        stream(order.id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

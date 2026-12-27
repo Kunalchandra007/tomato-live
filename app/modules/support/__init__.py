@@ -6,8 +6,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.db import Session
+from app.limits import check_limit
 from app.models import Order
 from app.security import Current, require
+
 from .agent import answer
 from .delay import reasons
 from .tools import bind
@@ -23,6 +25,7 @@ class Question(BaseModel):
 @router.post("/api/support/ask")
 async def ask(body: Question, user: Current):
     require(user, "customer", "admin")
+    await check_limit(f"support:{user.id}", 20)
     order_id, tools = await bind(user, body.order_id)
     return await answer(body.question, order_id, tools)
 
@@ -31,8 +34,13 @@ async def ask(body: Question, user: Current):
 async def delays(user: Current):
     require(user, "admin")
     async with Session() as db:
-        active = list(await db.scalars(select(Order).where(Order.status.not_in(["CANCELLED", "DELIVERED"]))))
+        active = list(
+            await db.scalars(select(Order).where(Order.status.not_in(["CANCELLED", "DELIVERED"])))
+        )
         codes = await reasons(db, active)
-    rows = [{"order_id": o.id, "status": o.status, "delay_reason": codes[o.id]}
-            for o in active if codes[o.id] != "NOT_DELAYED"]
+    rows = [
+        {"order_id": o.id, "status": o.status, "delay_reason": codes[o.id]}
+        for o in active
+        if codes[o.id] != "NOT_DELAYED"
+    ]
     return {"orders": rows, "counts": Counter(row["delay_reason"] for row in rows)}

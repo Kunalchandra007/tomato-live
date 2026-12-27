@@ -8,7 +8,10 @@ from app.redis import redis
 
 def haversine(a, b):
     lat1, lng1, lat2, lng2 = map(math.radians, (*a, *b))
-    h = math.sin((lat2-lat1)/2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin((lng2-lng1)/2)**2
+    h = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    )
     return 12742000 * math.asin(min(1, math.sqrt(h)))
 
 
@@ -33,6 +36,13 @@ async def snapshot(order, earlier=(), position=None):
     lat, lng, seconds = route(order, earlier)
     if rider:
         seconds += haversine((rider["lat"], rider["lng"]), (lat, lng)) * 1.3 / 6
-    eta = None if order.status == "CANCELLED" else 0 if order.status == "DELIVERED" else int(seconds + .5)
-    return {"order_id": order.id, "status": order.status, "rider": rider, "eta_seconds": eta,
-            "at": datetime.now(UTC).isoformat()}
+    eta = (
+        None if order.status == "CANCELLED" else 0 if order.status == "DELIVERED" else int(seconds + 0.5)
+    )
+    return {
+        "order_id": order.id,
+        "status": order.status,
+        "rider": rider,
+        "eta_seconds": eta,
+        "at": datetime.now(UTC).isoformat(),
+    }

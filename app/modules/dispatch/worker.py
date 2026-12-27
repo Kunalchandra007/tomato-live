@@ -1,9 +1,12 @@
 import asyncio
 import logging
 import time
+
 from redis.exceptions import ResponseError
+
 from app.models import uid
 from app.redis import redis
+
 from . import STREAM
 from .service import dispatch
 
@@ -24,7 +27,9 @@ async def consume(index):
             while True:
                 jobs = []
                 if index == 0 and time.monotonic() - last_claim >= 5:
-                    cursor, jobs, *_ = await redis.xautoclaim(STREAM, GROUP, name, 15000, cursor, count=50)
+                    cursor, jobs, *_ = await redis.xautoclaim(
+                        STREAM, GROUP, name, 15000, cursor, count=50
+                    )
                     last_claim = time.monotonic()
                 if not jobs:
                     result = await redis.xreadgroup(GROUP, name, {STREAM: ">"}, count=1, block=1000)
@@ -32,6 +37,9 @@ async def consume(index):
                         continue
                     jobs = result[0][1]
                 for key, fields in jobs:
+                    older = await redis.zpopmin("dispatch:priority")
+                    if older and older[0][0] != fields["order_id"]:
+                        await dispatch(older[0][0])
                     await dispatch(fields["order_id"])
                     await redis.xack(STREAM, GROUP, key)
         except Exception:

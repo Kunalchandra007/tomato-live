@@ -1,9 +1,8 @@
-import time
-from collections import Counter
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 
-from sqlalchemy import select, func
 from redis.exceptions import RedisError
+from sqlalchemy import func, select
+
 from app.config import settings
 from app.models import Offer
 from app.redis import redis
@@ -12,6 +11,7 @@ from app.redis import redis
 def classify(order, expired, seen, now):
     def age(stamp):
         return (now - stamp).total_seconds() if stamp else 0
+
     if order.status == "CANCELLED":
         return "CANCELLED"
     if order.status == "DELIVERED":
@@ -37,9 +37,19 @@ def classify(order, expired, seen, now):
 
 async def reasons(db, orders):
     ready = [o.id for o in orders if o.status == "READY" and not o.rider_id]
-    expired = set(await db.scalars(select(Offer.order_id).where(
-        Offer.order_id.in_(ready), (Offer.status == "EXPIRED") |
-        ((Offer.status == "PENDING") & (Offer.expires_at <= func.clock_timestamp()))))) if ready else set()
+    expired = (
+        set(
+            await db.scalars(
+                select(Offer.order_id).where(
+                    Offer.order_id.in_(ready),
+                    (Offer.status == "EXPIRED")
+                    | ((Offer.status == "PENDING") & (Offer.expires_at <= func.clock_timestamp())),
+                )
+            )
+        )
+        if ready
+        else set()
+    )
     riders = list({o.rider_id for o in orders if o.rider_id})
     try:
         seen = dict(zip(riders, await redis.zmscore("riders:seen", riders))) if riders else {}

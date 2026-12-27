@@ -1,4 +1,3 @@
-import asyncio
 import os
 import subprocess
 import sys
@@ -6,33 +5,42 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
+
 from app.config import settings
 
 source = make_url(settings.database_url)
 test_db = "test_" + uuid4().hex
 settings.database_url = source.set(database=test_db).render_as_string(hide_password=False)
-settings.redis_url = make_url(settings.redis_url).set(database="15").render_as_string(hide_password=False)
+settings.redis_url = (
+    make_url(settings.redis_url).set(database="15").render_as_string(hide_password=False)
+)
 settings.enable_eval_endpoints = True
 settings.run_worker = False
 settings.gemini_api_key = None
 settings.admin_email = "admin@example.org"
 settings.admin_password = "integration-test"
 
-from app.main import app
-from app.db import engine
-from app.redis import redis
+# Construct clients only after configuring the isolated database and Redis index.
+from app.db import engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.redis import redis  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
 async def services():
-    conn = await asyncpg.connect(source.set(drivername="postgresql").render_as_string(hide_password=False))
+    conn = await asyncpg.connect(
+        source.set(drivername="postgresql").render_as_string(hide_password=False)
+    )
     await conn.execute(f"CREATE DATABASE {test_db}")
     try:
-        subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True,
-                       env={**os.environ, "DATABASE_URL": settings.database_url})
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            check=True,
+            env={**os.environ, "DATABASE_URL": settings.database_url},
+        )
         if await redis.dbsize():
             pytest.fail("Redis database 15 must be empty and dedicated to tests")
         async with app.router.lifespan_context(app):
@@ -47,8 +55,10 @@ async def services():
 async def clean(services):
     async with engine.begin() as conn:
         await conn.execute(text("TRUNCATE users CASCADE"))
-    yield
-    await redis.flushdb()
+    try:
+        yield
+    finally:
+        await redis.flushdb()
 
 
 @pytest.fixture
@@ -63,7 +73,9 @@ def auth(actor):
 
 @pytest.fixture
 async def actors(client):
-    response = await client.post("/api/eval/actors", json={
-        "riders": 5, "customers": 2, "restaurants": 2, "near": {"lat": 28.6, "lng": 77.2}})
+    response = await client.post(
+        "/api/eval/actors",
+        json={"riders": 5, "customers": 2, "restaurants": 2, "near": {"lat": 28.6, "lng": 77.2}},
+    )
     assert response.status_code == 200
     return response.json()

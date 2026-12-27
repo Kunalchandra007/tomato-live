@@ -1,12 +1,20 @@
 import time
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 
 from app.config import settings
+from app.errors import Problem
+from app.limits import window
 from app.redis import redis
 
 # The fixed route leg is cached on assignment and status changes. Compute only the
 # moving leg here and fan out on the Redis server within the same ping pipeline.
 FANOUT = r"""
+local count = redis.call("INCR", KEYS[2])
+if count == 1 then redis.call("EXPIRE", KEYS[2], 2) end
+if count > 5 then return 0 end
+redis.call("GEOADD", "riders:geo", ARGV[2], ARGV[4], ARGV[5])
+redis.call("ZADD", "riders:seen", ARGV[6], ARGV[5])
+redis.call("HSET", KEYS[3], "lat", ARGV[1], "lng", ARGV[2], "at", ARGV[6])
 local lat, lng = tonumber(ARGV[1]), tonumber(ARGV[2])
 for _, id in ipairs(redis.call('SMEMBERS', KEYS[1])) do
     local route = redis.call('HMGET', 'order:'..id..':route', 'lat','lng','remaining','status')
@@ -19,6 +27,7 @@ for _, id in ipairs(redis.call('SMEMBERS', KEYS[1])) do
         redis.call('PUBLISH', 'order:'..id, 'event: location\ndata: '..data..'\n\n')
     end
 end
+return 1
 """
 
 
@@ -30,16 +39,35 @@ def geo_lat(lat):
 async def ping(rider_id, point):
     now = time.time()
     async with redis.pipeline(transaction=False) as pipe:
-        pipe.geoadd("riders:geo", [point.lng, geo_lat(point.lat), rider_id])
-        pipe.zadd("riders:seen", {rider_id: now})
-        pipe.hset(f"rider:{rider_id}:pos", mapping={"lat": point.lat, "lng": point.lng, "at": now})
-        pipe.eval(FANOUT, 1, f"rider:{rider_id}:orders", point.lat, point.lng, datetime.now(UTC).isoformat())
-        await pipe.execute()
+        pipe.eval(
+            FANOUT,
+            3,
+            f"rider:{rider_id}:orders",
+            window(f"ping:{rider_id}", 1),
+            f"rider:{rider_id}:pos",
+            point.lat,
+            point.lng,
+            datetime.now(UTC).isoformat(),
+            geo_lat(point.lat),
+            rider_id,
+            now,
+        )
+        (allowed,) = await pipe.execute()
+        if not allowed:
+            raise Problem(429, "RATE_LIMITED")
 
 
 async def nearby(lat, lng, radius):
-    hits = await redis.geosearch("riders:geo", longitude=lng, latitude=geo_lat(lat), radius=radius,
-                                 unit="m", sort="ASC", count=100, withdist=True)
+    hits = await redis.geosearch(
+        "riders:geo",
+        longitude=lng,
+        latitude=geo_lat(lat),
+        radius=radius,
+        unit="m",
+        sort="ASC",
+        count=100,
+        withdist=True,
+    )
     if not hits:
         return []
     scores = await redis.zmscore("riders:seen", [rid for rid, _ in hits])
@@ -49,11 +77,17 @@ async def nearby(lat, lng, radius):
 
 async def remove_stale():
     # Atomic check/removal so an incoming ping cannot be deleted by a stale sweep.
-    await redis.eval("""
+    await redis.eval(
+        """
         local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 1000)
         for _, id in ipairs(ids) do
             redis.call('ZREM', KEYS[1], id)
             redis.call('ZREM', KEYS[2], id)
         end
         return #ids
-    """, 2, "riders:seen", "riders:geo", time.time() - settings.rider_offline_seconds)
+    """,
+        2,
+        "riders:seen",
+        "riders:geo",
+        time.time() - settings.rider_offline_seconds,
+    )

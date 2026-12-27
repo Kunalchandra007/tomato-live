@@ -1,11 +1,12 @@
 """Black-box load test. Only uses the public HTTP contract."""
+
 import argparse
 import asyncio
-from collections import Counter
 import json
 import math
 import os
 import random
+from collections import Counter
 from time import monotonic
 from uuid import uuid4
 
@@ -22,7 +23,7 @@ def bearer(actor):
 
 
 def percentile(values, fraction):
-    return round(sorted(values)[math.ceil(len(values)*fraction)-1], 3) if values else None
+    return round(sorted(values)[math.ceil(len(values) * fraction) - 1], 3) if values else None
 
 
 class Simulation:
@@ -70,8 +71,11 @@ class Simulation:
 
     async def track(self, oid, customer):
         events = set()
-        async with self.client.get(f"/api/orders/{oid}/track", headers=bearer(customer),
-                                   timeout=aiohttp.ClientTimeout(sock_read=25)) as response:
+        async with self.client.get(
+            f"/api/orders/{oid}/track",
+            headers=bearer(customer),
+            timeout=aiohttp.ClientTimeout(sock_read=25),
+        ) as response:
             response.raise_for_status()
             async for raw in response.content:
                 line = raw.decode().strip()
@@ -89,8 +93,13 @@ class Simulation:
         await asyncio.sleep(i * self.args.duration / (3 * self.args.orders))
         customer = self.actors["customers"][i]
         restaurant = self.actors["restaurants"][i % len(self.actors["restaurants"])]
-        order = await self.request("POST", "/api/orders", customer, headers={"Idempotency-Key": str(uuid4())},
-                                   json={"restaurant_id": restaurant["id"]})
+        order = await self.request(
+            "POST",
+            "/api/orders",
+            customer,
+            headers={"Idempotency-Key": str(uuid4())},
+            json={"restaurant_id": restaurant["id"]},
+        )
         oid = order["id"]
         if i < 10:
             self.launch(self.track(oid, customer))
@@ -103,7 +112,7 @@ class Simulation:
         oid = offer["order_id"]
         path = f"/api/riders/{rider['id']}/offers/{offer['offer_id']}/accept"
         if late:
-            await asyncio.sleep(self.args.ttl + .5)
+            await asyncio.sleep(self.args.ttl + 0.5)
             async with self.client.post(path, headers=bearer(rider)) as response:
                 if response.status != 409 or (await response.json())["error"]["code"] != "OFFER_EXPIRED":
                     raise RuntimeError("Late acceptance was not rejected as expired")
@@ -126,59 +135,90 @@ class Simulation:
             self.seen.add(offer["offer_id"])
             self.offered.setdefault(offer["order_id"], monotonic())
             choice = self.decisions.random()
-            if choice < .1:
+            if choice < 0.1:
                 self.ignored += 1
                 continue
-            late = choice < .15
+            late = choice < 0.15
             self.late += int(late)
             self.launch(self.handle(rider, offer, late))
 
     async def ride(self, rider, i):
         await asyncio.sleep(i / self.args.riders)
-        position = dict(lat=28.6+self.rng.uniform(-.012,.012), lng=77.2+self.rng.uniform(-.012,.012))
+        position = dict(
+            lat=28.6 + self.rng.uniform(-0.012, 0.012), lng=77.2 + self.rng.uniform(-0.012, 0.012)
+        )
         start = monotonic()
         tick = 0
         while True:
             if tick % 5 == 0:
                 for key in position:
-                    position[key] += self.rng.uniform(-.0001,.0001)
-                await self.guarded(self.request("POST", f"/api/riders/{rider['id']}/location", rider, json=position))
+                    position[key] += self.rng.uniform(-0.0001, 0.0001)
+                await self.guarded(
+                    self.request("POST", f"/api/riders/{rider['id']}/location", rider, json=position)
+                )
             await self.guarded(self.poll(rider))
             tick += 1
             await asyncio.sleep(max(0, start + tick - monotonic()))
 
     async def run(self):
-        login = {"email": os.getenv("ADMIN_EMAIL") or "admin@localhost.test",
-                 "password": os.getenv("ADMIN_PASSWORD") or "local-admin-only"}
+        login = {
+            "email": os.getenv("ADMIN_EMAIL") or "admin@localhost.test",
+            "password": os.getenv("ADMIN_PASSWORD") or "local-admin-only",
+        }
         admin = await self.request("POST", "/api/auth/login", json=login)
-        self.actors = await self.request("POST", "/api/eval/actors", json={
-            "customers": self.args.orders, "restaurants": 10, "riders": self.args.riders,
-            "rider_capacity": 2, "near": {"lat":28.6, "lng":77.2}})
+        self.actors = await self.request(
+            "POST",
+            "/api/eval/actors",
+            json={
+                "customers": self.args.orders,
+                "restaurants": 10,
+                "riders": self.args.riders,
+                "rider_capacity": 2,
+                "near": {"lat": 28.6, "lng": 77.2},
+            },
+        )
         start = monotonic()
         for i, rider in enumerate(self.actors["riders"]):
             self.launch(self.ride(rider, i))
         await asyncio.sleep(1.5)
         for i in range(self.args.orders):
             self.launch(self.create(i))
-        while monotonic()-start < self.args.duration:
-            elapsed = monotonic()-start
-            await asyncio.sleep(min(15, self.args.duration-elapsed))
-            print(f"{monotonic()-start:.1f}s ready={len(self.ready)} assigned={len(self.assigned)} "
-                  f"delivered={len(self.delivered)} errors={sum(self.errors.values())}", flush=True)
+        while monotonic() - start < self.args.duration:
+            elapsed = monotonic() - start
+            await asyncio.sleep(min(15, self.args.duration - elapsed))
+            print(
+                f"{monotonic() - start:.1f}s ready={len(self.ready)} assigned={len(self.assigned)} "
+                f"delivered={len(self.delivered)} errors={sum(self.errors.values())}",
+                flush=True,
+            )
         tasks = list(self.tasks)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         checks = await self.request("GET", "/api/admin/invariants", admin)
-        latency = [seen-self.ready[oid] for oid, seen in self.offered.items()]
-        report = dict(orders=len(self.ready), assigned=len(self.assigned), delivered=len(self.delivered),
-                      ignored=self.ignored, late=self.late, streams=len(self.streams),
-                      observed_double_assignments=self.double, **checks,
-                      p50_seconds=percentile(latency,.5), p95_seconds=percentile(latency,.95),
-                      errors=dict(self.errors))
+        latency = [seen - self.ready[oid] for oid, seen in self.offered.items()]
+        report = dict(
+            orders=len(self.ready),
+            assigned=len(self.assigned),
+            delivered=len(self.delivered),
+            ignored=self.ignored,
+            late=self.late,
+            streams=len(self.streams),
+            observed_double_assignments=self.double,
+            **checks,
+            p50_seconds=percentile(latency, 0.5),
+            p95_seconds=percentile(latency, 0.95),
+            errors=dict(self.errors),
+        )
         print(json.dumps(report, indent=2))
-        return int(not checks["ok"] or self.double or self.errors or len(self.delivered) != self.args.orders
-                   or len(self.streams) != min(self.args.orders, 10) or (report["p95_seconds"] or 0) >= 3)
+        return int(
+            not checks["ok"]
+            or self.double
+            or self.errors
+            or len(self.delivered) != self.args.orders
+            or len(self.streams) != min(self.args.orders, 10)
+            or (report["p95_seconds"] or 0) >= 3
+        )
 
 
 async def main():
@@ -189,8 +229,11 @@ async def main():
     parser.add_argument("--duration", type=float, default=120)
     parser.add_argument("--ttl", type=float, default=float(os.getenv("OFFER_TTL_SECONDS", 30)))
     args = parser.parse_args()
-    async with aiohttp.ClientSession(base_url=args.base_url.rstrip("/") + "/",
-            timeout=aiohttp.ClientTimeout(total=15), connector=aiohttp.TCPConnector(limit=300)) as client:
+    async with aiohttp.ClientSession(
+        base_url=args.base_url.rstrip("/") + "/",
+        timeout=aiohttp.ClientTimeout(total=15),
+        connector=aiohttp.TCPConnector(limit=300),
+    ) as client:
         return await Simulation(args, client).run()
 
 

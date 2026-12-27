@@ -1,0 +1,58 @@
+from conftest import auth
+from test_dispatch import many
+from test_location import locate
+
+from app.db import Session
+from app.models import Offer
+from app.modules.dispatch.policies import pressure
+from app.modules.dispatch.service import accept, dispatch, waiting
+from app.modules.dispatch.sweeper import sweep
+from app.redis import redis
+
+
+async def test_batching(client, actors):
+    first, second = actors["riders"][:2]
+    a, b, c = await many(actors, 3)
+    await locate(client, first, 28.602)
+    await accept(first["id"], await dispatch(a))
+    await locate(client, second)
+    offer = await dispatch(b)
+    async with Session() as db:
+        assert (await db.get(Offer, offer)).rider_id == first["id"]
+    offer = await dispatch(c)
+    async with Session() as db:
+        assert (await db.get(Offer, offer)).rider_id == second["id"]
+
+
+async def test_surge(client, actors):
+    rider = actors["riders"][0]
+    await locate(client, rider, 28.655)
+    ids = await many(actors, 4)
+    assert not await dispatch(ids[0])
+    await sweep()
+    assert (await pressure(waiting))["surge"] == 2
+    assert await dispatch(ids[0])
+
+
+async def test_limits(client, actors, monkeypatch):
+    import app.modules.riders.location as location
+
+    monkeypatch.setattr(location, "window", lambda *args: "test-ping-limit")
+    rider = actors["riders"][0]
+    for _ in range(5):
+        await locate(client, rider)
+    response = await client.post(
+        f"/api/riders/{rider['id']}/location", headers=auth(rider), json={"lat": 0, "lng": 0}
+    )
+    assert response.status_code == 429 and response.json()["error"]["code"] == "RATE_LIMITED"
+    assert float(await redis.hget(f"rider:{rider['id']}:pos", "lat")) == 28.6
+    import app.limits as limits
+
+    monkeypatch.setattr(limits, "window", lambda scope, seconds: scope)
+    for _ in range(10):
+        assert (
+            await client.post("/api/auth/login", json={"email": "x@y", "password": "a"})
+        ).status_code == 401
+    assert (
+        await client.post("/api/auth/login", json={"email": "x@y", "password": "a"})
+    ).status_code == 429

@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 Latitude = Annotated[float, Field(ge=-90, le=90)]
