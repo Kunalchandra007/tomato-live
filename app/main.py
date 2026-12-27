@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import text
@@ -7,14 +8,23 @@ from app.redis import redis
 from app.errors import install_errors, Problem
 from app.config import settings
 from app.modules import auth, eval, orders, payments, riders
+from app.modules import admin
+from app.modules.dispatch import sweeper, worker
 
 
 @asynccontextmanager
 async def lifespan(app):
     await auth.seed_admin()
+    tasks = []
+    if settings.run_worker:
+        tasks = [asyncio.create_task(worker.consume(i)) for i in range(10)]
+        tasks.append(asyncio.create_task(sweeper.run()))
     try:
         yield
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await redis.aclose()
         await engine.dispose()
 
@@ -25,6 +35,7 @@ app.include_router(auth.router)
 app.include_router(orders.router)
 app.include_router(payments.router)
 app.include_router(riders.router)
+app.include_router(admin.router)
 if settings.enable_eval_endpoints:
     app.include_router(eval.router)
 

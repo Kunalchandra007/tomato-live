@@ -1,0 +1,99 @@
+from datetime import timedelta
+
+from redis.exceptions import RedisError
+from sqlalchemy import select, update, func
+
+from app.config import settings
+from app.db import Session
+from app.errors import Problem
+from app.models import Order, Offer, OrderEvent, Rider, uid
+from app.modules.orders.state_machine import locked_order, release
+from app.modules.riders.location import nearby
+from app.redis import redis
+from . import enqueue
+
+
+def waiting():
+    return select(Order.id).where(
+        Order.status == "READY", Order.rider_id.is_(None),
+        ~select(Offer.id).where(Offer.order_id == Order.id, Offer.status == "PENDING").exists()
+    ).order_by(Order.ready_at, Order.id)
+
+
+async def requeue_waiting():
+    async with Session() as db:
+        ids = (await db.scalars(waiting())).all()
+    for oid in ids:
+        await enqueue(oid, retry=True)
+
+
+async def dispatch(order_id):
+    async with Session() as db:
+        pickup = (await db.execute(select(Order.pickup_lat, Order.pickup_lng).where(
+            Order.id == order_id, Order.status == "READY", Order.rider_id.is_(None)))).first()
+    if not pickup:
+        return
+    candidates = await nearby(*pickup, settings.dispatch_radius_m)
+    if not candidates:
+        return
+    async with Session.begin() as db:
+        order = await db.get(Order, order_id, with_for_update=True)
+        if not order or order.status != "READY" or order.rider_id:
+            return
+        if await db.scalar(select(Offer.id).where(Offer.order_id == order_id, Offer.status == "PENDING")):
+            return
+        recent = set(await db.scalars(select(Offer.rider_id).where(
+            Offer.order_id == order_id, Offer.created_at > func.clock_timestamp() - timedelta(seconds=120))))
+        for rid, _ in candidates:
+            if rid in recent:
+                continue
+            reserved = await db.scalar(update(Rider).where(
+                Rider.user_id == rid, Rider.load < Rider.capacity
+            ).values(load=Rider.load + 1).returning(Rider.user_id))
+            if reserved:
+                offer_id = uid()
+                db.add(Offer(id=offer_id, rider_id=rid, order_id=order_id,
+                             expires_at=func.clock_timestamp() + timedelta(seconds=settings.offer_ttl_seconds)))
+                db.add(OrderEvent(order_id=order_id, type="OFFERED",
+                                  data={"rider_id": rid, "offer_id": offer_id}))
+                return offer_id
+
+
+async def accept(rider_id, offer_id):
+    async with Session.begin() as db:
+        oid = await db.scalar(select(Offer.order_id).where(Offer.id == offer_id, Offer.rider_id == rider_id))
+        if not oid:
+            raise Problem(404, "OFFER_NOT_FOUND")
+        order = await locked_order(db, oid)
+        offer = await db.get(Offer, offer_id, with_for_update=True)
+        if offer.status == "ACCEPTED":
+            return order
+        if offer.status == "EXPIRED" or (offer.status == "PENDING" and
+                                         await db.scalar(select(func.clock_timestamp())) >= offer.expires_at):
+            raise Problem(409, "OFFER_EXPIRED")
+        if offer.status != "PENDING" or order.status != "READY" or order.rider_id:
+            raise Problem(409, "OFFER_UNAVAILABLE")
+        offer.status = "ACCEPTED"
+        order.rider_id = rider_id
+        order.assigned_at = func.clock_timestamp()
+        db.add(OrderEvent(order_id=oid, type="ASSIGNED", data={"rider_id": rider_id}))
+    try:
+        await redis.sadd(f"rider:{rider_id}:orders", oid)
+    except RedisError:
+        pass
+    return order
+
+
+async def expire(oid, offer_id):
+    async with Session.begin() as db:
+        await locked_order(db, oid)
+        offer = await db.scalar(select(Offer).where(
+            Offer.id == offer_id, Offer.order_id == oid, Offer.status == "PENDING",
+            Offer.expires_at <= func.clock_timestamp()).with_for_update())
+        if not offer:
+            return False
+        offer.status = "EXPIRED"
+        await release(db, offer.rider_id)
+        db.add(OrderEvent(order_id=oid, type="OFFER_EXPIRED", data={"offer_id": offer_id}))
+    await enqueue(oid)
+    return True

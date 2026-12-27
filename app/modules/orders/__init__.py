@@ -99,4 +99,7 @@ async def change_status(id: UUID, body: Status, user: Current):
         order = await transition(db, str(id), body.status, user)
     if order.status == "READY":
         await enqueue(order.id)
+    if order.status in {"CANCELLED", "DELIVERED"}:
+        from app.modules.dispatch.service import requeue_waiting
+        await requeue_waiting()
     return await describe(order)
