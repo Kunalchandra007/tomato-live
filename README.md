@@ -4,7 +4,9 @@ Food delivery dispatch, payments, live tracking and order support. Built with Py
 
 [Live Swagger UI](https://tomato-live-production-fecfc949.up.railway.app/docs) · [Health](https://tomato-live-production-fecfc949.up.railway.app/health) · [OpenAPI](https://tomato-live-production-fecfc949.up.railway.app/openapi.json) · [CI](https://github.com/Kunalchandra007/tomato-live/actions)
 
-**Railway API base URL** — `https://tomato-live-production-fecfc949.up.railway.app`
+**[Railway API base URL](https://tomato-live-production-fecfc949.up.railway.app)** — `https://tomato-live-production-fecfc949.up.railway.app`
+
+The base URL and `/docs` both open Swagger UI. Append the API paths below directly to the base URL.
 
 The public deployment is a grading environment. Use synthetic data only. The service exposes evaluation actors and accepts the assignment's mock payment signature.
 
@@ -81,11 +83,25 @@ Use `Authorization: Bearer <token>`. Actor tokens last 24 hours. Errors use `{"e
 | GET `/api/riders/{id}/offers` | Matching rider receives unexpired pending offer_id and order_id pairs. |
 | POST `/api/riders/{id}/offers/{offerId}/accept` | Matching rider accepts an available offer. |
 | GET `/api/orders/{id}/track` | Owner or admin. Event stream below. |
-| POST `/api/payments/webhook` | Signed raw body with event_id, order_id and amount. Duplicate event IDs are acknowledged once. |
+| POST `/api/payments/webhook` | Signed `payment.succeeded` event with an event ID and nested order data. Replays have no payment side effects. |
 | POST `/api/support/ask` | Customer or admin sends question and optional order_id. Returns answer, order_id, status, delay_reason, tools_used and fallback. |
 | GET `/api/admin/delays` | Active delayed orders and counts per reason. |
 | GET `/api/admin/metrics` | Order counts, online free slots, waiting orders and surge. The `ready_to_offer` object reports database latency for the most recent READY transitions. Use `?sample=300` to select the latest 300 orders. |
 | GET `/api/admin/invariants` | Double assignments, capacity violations, load mismatches and terminal orders with pending offers. |
+
+### Payment event
+
+The mock provider, simulator and webhook use the assignment's event format as of version 1.0.3.
+
+```json
+{
+  "id": "evt_123",
+  "type": "payment.succeeded",
+  "data": {"order_id": "8fa66c08-9a54-49d3-a333-e1361b4f59d4", "amount": 100}
+}
+```
+
+Sign the exact bytes sent over HTTP, including whitespace. Invalid signatures return 401 and stale signatures return 400. A valid, repeated event ID receives HTTP 200 with `{"received":true,"duplicate":true}`. Only the first successful event is applied. Missing or unsupported event types return 422 and cannot unlock acceptance.
 
 ### Live events
 

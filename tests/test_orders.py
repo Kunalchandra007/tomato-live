@@ -1,12 +1,15 @@
 import asyncio
+import hmac
+import json
 import time
 from uuid import uuid4
 
 from conftest import auth
 from sqlalchemy import func, select
 
+from app.config import settings
 from app.db import Session
-from app.models import Order, PaymentEvent, User, uid
+from app.models import Order, OrderEvent, PaymentEvent, User, uid
 from app.modules.orders.state_machine import RULES
 from app.security import token
 from scripts.pay import signed
@@ -85,6 +88,49 @@ async def test_pairs(client, actors):
                 assert (
                     result.status_code == 409 and result.json()["error"]["code"] == "ILLEGAL_TRANSITION"
                 )
+
+
+async def test_official_payment_event(client, actors):
+    # Construct the grader's payload independently of the project's mock provider.
+    oid = (await place(client, actors)).json()["id"]
+    event = {"id": "evt_123", "type": "payment.succeeded", "data": {"order_id": oid, "amount": 100}}
+    assert json.loads(signed(oid, 100, "evt_123")["content"]) == event
+
+    async def send(payload):
+        raw = json.dumps(payload, separators=(",", ":")).encode()
+        stamp = str(int(time.time()))
+        digest = hmac.new(
+            settings.payment_webhook_secret.encode(), stamp.encode() + b"." + raw, "sha256"
+        )
+        headers = {
+            "Content-Type": "application/json",
+            "X-Signature": f"t={stamp},v1={digest.hexdigest()}",
+        }
+        return await client.post("/api/payments/webhook", content=raw, headers=headers)
+
+    for invalid in [
+        {**event, "type": "payment.failed"},
+        {"id": event["id"], "data": event["data"]},
+        {**event, "data": {"order_id": oid}},
+    ]:
+        assert (await send(invalid)).status_code == 422
+    async with Session() as db:
+        assert (await db.get(Order, oid)).payment_status == "PENDING"
+        assert not await db.scalar(select(PaymentEvent))
+    replies = await asyncio.gather(*(send(event) for _ in range(5)))
+    assert all(r.status_code == 200 for r in replies)
+    assert sum(r.json().get("duplicate", False) for r in replies) == 4
+    async with Session() as db:
+        assert (await db.get(Order, oid)).payment_status == "PAID"
+        assert (
+            await db.scalar(
+                select(func.count())
+                .select_from(OrderEvent)
+                .where(OrderEvent.order_id == oid, OrderEvent.type == "PAID")
+            )
+            == 1
+        )
+    assert (await change(client, oid, "ACCEPTED", actors["restaurants"][0])).status_code == 200
 
 
 async def test_webhook(client, actors):

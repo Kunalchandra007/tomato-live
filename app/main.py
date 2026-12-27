@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.openapi.docs import get_swagger_ui_html
 from sqlalchemy import text
 
 from app.config import settings
@@ -31,7 +32,7 @@ async def lifespan(app):
         await engine.dispose()
 
 
-app = FastAPI(title="Tomato Live", version="1.0.2", lifespan=lifespan, redirect_slashes=False)
+app = FastAPI(title="Tomato Live", version="1.0.3", lifespan=lifespan, redirect_slashes=False)
 install_errors(app)
 app.include_router(auth.router)
 app.include_router(orders.router)
@@ -42,6 +43,11 @@ app.include_router(support.router)
 app.include_router(sse.router)
 if settings.enable_eval_endpoints:
     app.include_router(eval.router)
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+async def index():
+    return get_swagger_ui_html(openapi_url=app.openapi_url, title="Tomato Live API")
 
 
 @app.get("/health")

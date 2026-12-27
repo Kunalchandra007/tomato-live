@@ -2,6 +2,7 @@ import hmac
 import re
 import time
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Request
@@ -17,10 +18,21 @@ from app.modules.orders.state_machine import locked_order
 router = APIRouter(tags=["Payments"])
 
 
-class Payment(BaseModel):
-    event_id: str = Field(min_length=1, max_length=255)
+class PaymentData(BaseModel):
     order_id: UUID
     amount: Decimal
+
+
+class Payment(BaseModel):
+    id: str = Field(min_length=1, max_length=255)
+    type: Literal["payment.succeeded"]
+    data: PaymentData
+
+
+# Inline the nested schema because the raw webhook body is validated manually
+# after signature verification, outside FastAPI's request body parser.
+payment_schema = Payment.model_json_schema()
+payment_schema["properties"]["data"] = payment_schema.pop("$defs")["PaymentData"]
 
 
 @router.post(
@@ -28,7 +40,16 @@ class Payment(BaseModel):
     openapi_extra={
         "requestBody": {
             "required": True,
-            "content": {"application/json": {"schema": Payment.model_json_schema()}},
+            "content": {
+                "application/json": {
+                    "schema": payment_schema,
+                    "example": {
+                        "id": "evt_123",
+                        "type": "payment.succeeded",
+                        "data": {"order_id": "8fa66c08-9a54-49d3-a333-e1361b4f59d4", "amount": 100},
+                    },
+                }
+            },
         }
     },
 )
@@ -50,12 +71,12 @@ async def webhook(request: Request, x_signature: str | None = Header(None, alias
     except ValidationError:
         raise Problem(422, "VALIDATION_ERROR")
     async with Session.begin() as db:
-        order = await locked_order(db, str(body.order_id))
-        if order.total != body.amount:
+        order = await locked_order(db, str(body.data.order_id))
+        if order.total != body.data.amount:
             raise Problem(422, "AMOUNT_MISMATCH")
         event = await db.scalar(
             insert(PaymentEvent)
-            .values(event_id=body.event_id, order_id=order.id)
+            .values(event_id=body.id, order_id=order.id)
             .on_conflict_do_nothing()
             .returning(PaymentEvent.event_id)
         )

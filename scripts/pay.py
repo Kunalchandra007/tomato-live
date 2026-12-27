@@ -13,7 +13,11 @@ load_dotenv()
 
 def signed(order_id, amount, event_id=None, timestamp=None):
     raw = json.dumps(
-        {"event_id": event_id or str(uuid4()), "order_id": order_id, "amount": amount}
+        {
+            "id": event_id or str(uuid4()),
+            "type": "payment.succeeded",
+            "data": {"order_id": order_id, "amount": amount},
+        }
     ).encode()
     stamp = str(timestamp if timestamp is not None else int(time.time()))
     secret = os.getenv("PAYMENT_WEBHOOK_SECRET", "whsec_aiopen_r2_test")
@@ -27,7 +31,7 @@ def signed(order_id, amount, event_id=None, timestamp=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("order_id")
-    parser.add_argument("amount")
+    parser.add_argument("amount", type=float)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     args = parser.parse_args()
     response = httpx.post(
