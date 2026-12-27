@@ -198,7 +198,21 @@ class Simulation:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        checks = await self.request("GET", "/api/admin/invariants", admin)
+        # Open a fresh connection after cancelling the in-flight rider requests.
+        # A failed final check must still produce a report and a nonzero exit.
+        checks = {"ok": False}
+        for attempt in range(3):
+            try:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as audit:
+                    url = self.args.base_url.rstrip("/") + "/api/admin/invariants"
+                    async with audit.get(url, headers=bearer(admin)) as response:
+                        response.raise_for_status()
+                        checks = await response.json()
+                break
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                self.errors["invariant check: " + type(exc).__name__] += 1
+                if attempt < 2:
+                    await asyncio.sleep(1)
         latency = [seen - self.ready[oid] for oid, seen in self.offered.items()]
         report = dict(
             orders=len(self.ready),

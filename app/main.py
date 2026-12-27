@@ -31,7 +31,7 @@ async def lifespan(app):
         await engine.dispose()
 
 
-app = FastAPI(title="Tomato Live", version="1.0.1", lifespan=lifespan, redirect_slashes=False)
+app = FastAPI(title="Tomato Live", version="1.0.2", lifespan=lifespan, redirect_slashes=False)
 install_errors(app)
 app.include_router(auth.router)
 app.include_router(orders.router)

@@ -71,3 +71,23 @@ async def test_limits(client, actors, monkeypatch):
     assert (
         await client.post("/api/auth/login", json={"email": "x@y", "password": "a"})
     ).status_code == 429
+
+
+async def test_metrics_report_missing_offers(client, actors):
+    from app.modules.auth import seed_admin
+    from app.config import settings
+
+    await seed_admin()
+    admin = (
+        await client.post(
+            "/api/auth/login", json={"email": settings.admin_email, "password": settings.admin_password}
+        )
+    ).json()
+    await locate(client, actors["riders"][0])
+    one, _ = await many(actors, 2)
+    assert await dispatch(one)
+    data = (await client.get("/api/admin/metrics?sample=2", headers=auth(admin))).json()[
+        "ready_to_offer"
+    ]
+    assert data["orders"] == 2 and data["offered"] == 1
+    assert 0 <= data["p50_seconds"] == data["p95_seconds"]

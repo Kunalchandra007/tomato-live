@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from sqlalchemy import text
 
 from app.db import Session
@@ -45,8 +45,34 @@ async def check(user: Current):
 
 
 @router.get("/metrics")
-async def metrics(user: Current):
+async def metrics(user: Current, sample: int = Query(300, ge=1, le=10000)):
     require(user, "admin")
     async with Session() as db:
         counts = await db.execute(text("SELECT status, count(*) FROM orders GROUP BY status"))
-    return {"orders": dict(counts.all()), **await pressure(waiting)}
+        # Compare timestamps from the same database clock. Include unoffered
+        # orders in the sample count so missing observations remain visible.
+        latency = (
+            (
+                await db.execute(
+                    text("""
+            WITH latest AS (
+                SELECT id, ready_at FROM orders
+                WHERE ready_at IS NOT NULL
+                ORDER BY ready_at DESC, id LIMIT :sample
+            ), delays AS (
+                SELECT latest.id, EXTRACT(epoch FROM min(f.created_at)-latest.ready_at) AS seconds
+                FROM latest LEFT JOIN offers f ON f.order_id = latest.id
+                GROUP BY latest.id, latest.ready_at
+            )
+            SELECT count(*) AS orders, count(seconds) AS offered,
+                   percentile_disc(0.50) WITHIN GROUP (ORDER BY seconds) AS p50_seconds,
+                   percentile_disc(0.95) WITHIN GROUP (ORDER BY seconds) AS p95_seconds
+            FROM delays
+        """),
+                    {"sample": sample},
+                )
+            )
+            .mappings()
+            .one()
+        )
+    return {"orders": dict(counts.all()), "ready_to_offer": dict(latency), **await pressure(waiting)}
