@@ -6,7 +6,7 @@ from app.db import engine
 from app.redis import redis
 from app.errors import install_errors, Problem
 from app.config import settings
-from app.modules import auth, eval, orders, payments
+from app.modules import auth, eval, orders, payments, riders
 
 
 @asynccontextmanager
@@ -24,6 +24,7 @@ install_errors(app)
 app.include_router(auth.router)
 app.include_router(orders.router)
 app.include_router(payments.router)
+app.include_router(riders.router)
 if settings.enable_eval_endpoints:
     app.include_router(eval.router)
 
