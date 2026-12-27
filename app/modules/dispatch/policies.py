@@ -1,6 +1,7 @@
 import time
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, any_, bindparam, func, select
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 
 from app.config import settings
 from app.db import Session
@@ -28,27 +29,35 @@ async def pressure(waiting):
 async def prioritize(db, order, candidates, recent):
     # Read capacity for ranking only. The conditional UPDATE remains authoritative.
     ids = [rid for rid, _ in candidates if rid not in recent]
-    free = set(
-        await db.scalars(
-            select(Rider.user_id).where(Rider.user_id.in_(ids), Rider.load < Rider.capacity)
+    # Use one stable prepared statement regardless of the number of GEO hits.
+    rows = (
+        await db.execute(
+            select(Rider.user_id, Order.drop_lat, Order.drop_lng)
+            .outerjoin(
+                Order,
+                and_(
+                    Rider.user_id == Order.rider_id,
+                    Order.status == "READY",
+                    Order.restaurant_id == order.restaurant_id,
+                ),
+            )
+            .where(
+                Rider.load < Rider.capacity,
+                Rider.user_id == any_(bindparam("candidates", type_=ARRAY(UUID(as_uuid=False)))),
+            ),
+            {"candidates": ids},
         )
-    )
+    ).all()
+    free = {rid for rid, _, _ in rows}
     available = [(rid, d) for rid, d in candidates if rid in free]
     if len(available) < 2:
         return available
-    close = [rid for rid, d in available if d <= available[0][1] + 300]
-    if len(close) < 2:
-        return available
-    siblings = await db.execute(
-        select(Order.rider_id, Order.drop_lat, Order.drop_lng).where(
-            Order.rider_id.in_(close),
-            Order.status == "READY",
-            Order.restaurant_id == order.restaurant_id,
-        )
-    )
+    close = {rid for rid, d in available if d <= available[0][1] + 300}
     batch = {
         rid
-        for rid, lat, lng in siblings
-        if haversine((lat, lng), (order.drop_lat, order.drop_lng)) <= 1500
+        for rid, lat, lng in rows
+        if lat is not None
+        and rid in close
+        and haversine((lat, lng), (order.drop_lat, order.drop_lng)) <= 1500
     }
     return sorted(available, key=lambda candidate: candidate[0] not in batch)

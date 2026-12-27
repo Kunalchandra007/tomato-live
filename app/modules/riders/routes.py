@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter
 from sqlalchemy import func, select
 
-from app.db import Session
+from app.db import engine
 from app.models import Offer
 from app.modules.dispatch.service import accept
 from app.schemas import Point
@@ -24,7 +24,9 @@ async def update_location(id: UUID, body: Point, user: Current):
 @router.get("/{id}/offers")
 async def offers(id: UUID, user: Current):
     rider_only(user, id)
-    async with Session() as db:
+    # One read-only statement per poll, with no explicit BEGIN/ROLLBACK.
+    async with engine.connect() as db:
+        await db.execution_options(isolation_level="AUTOCOMMIT")
         rows = await db.execute(
             select(Offer.id, Offer.order_id)
             .where(

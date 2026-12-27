@@ -153,8 +153,11 @@ class Simulation:
             if tick % 5 == 0:
                 for key in position:
                     position[key] += self.rng.uniform(-0.0001, 0.0001)
-                await self.guarded(
-                    self.request("POST", f"/api/riders/{rider['id']}/location", rider, json=position)
+                # Keep the poll schedule independent of network latency on GPS updates.
+                self.launch(
+                    self.request(
+                        "POST", f"/api/riders/{rider['id']}/location", rider, json=position.copy()
+                    )
                 )
             await self.guarded(self.poll(rider))
             tick += 1

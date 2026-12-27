@@ -40,7 +40,10 @@ async def consume(index):
                     older = await redis.zpopmin("dispatch:priority")
                     if older and older[0][0] != fields["order_id"]:
                         await dispatch(older[0][0])
-                    await dispatch(fields["order_id"])
+                    pickup = None
+                    if "lat" in fields and "lng" in fields:
+                        pickup = (float(fields["lat"]), float(fields["lng"]))
+                    await dispatch(fields["order_id"], pickup)
                     await redis.xack(STREAM, GROUP, key)
         except Exception:
             logging.exception("Dispatch consumer interrupted")

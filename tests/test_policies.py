@@ -34,6 +34,21 @@ async def test_surge(client, actors):
     assert await dispatch(ids[0])
 
 
+async def test_stream_coordinates_are_verified(client, actors):
+    from app.modules.dispatch import STREAM
+    from test_orders import ready
+
+    rider = actors["riders"][0]
+    await locate(client, rider)
+    oid = await ready(client, actors)
+    _, job = (await redis.xrevrange(STREAM, count=1))[0]
+    assert job["order_id"] == oid
+    coords = float(job["lat"]), float(job["lng"])
+    assert not await dispatch(oid, (coords[0] + 0.001, coords[1]))
+    assert await dispatch(oid, coords)
+    assert not await dispatch(oid, coords)
+
+
 async def test_limits(client, actors, monkeypatch):
     import app.modules.riders.location as location
 

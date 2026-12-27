@@ -55,15 +55,18 @@ async def requeue_waiting():
             return
 
 
-async def dispatch(order_id):
-    async with Session() as db:
-        pickup = (
-            await db.execute(
-                select(Order.pickup_lat, Order.pickup_lng).where(
-                    Order.id == order_id, Order.status == "READY", Order.rider_id.is_(None)
+async def dispatch(order_id, pickup=None):
+    # The first job carries immutable pickup coordinates. Recovery jobs need
+    # only an ID. In either case verify the pickup under the order lock.
+    if pickup is None:
+        async with Session() as db:
+            pickup = (
+                await db.execute(
+                    select(Order.pickup_lat, Order.pickup_lng).where(
+                        Order.id == order_id, Order.status == "READY", Order.rider_id.is_(None)
+                    )
                 )
-            )
-        ).first()
+            ).first()
     if not pickup:
         return
     surge = await redis.exists("dispatch:surge")
@@ -74,18 +77,20 @@ async def dispatch(order_id):
         order = await db.get(Order, order_id, with_for_update=True)
         if not order or order.status != "READY" or order.rider_id:
             return
-        if await db.scalar(
-            select(Offer.id).where(Offer.order_id == order_id, Offer.status == "PENDING")
-        ):
+        if tuple(pickup) != (order.pickup_lat, order.pickup_lng):
             return
-        recent = set(
-            await db.scalars(
-                select(Offer.rider_id).where(
+        history = (
+            await db.execute(
+                select(Offer.rider_id, Offer.status).where(
                     Offer.order_id == order_id,
-                    Offer.created_at > func.clock_timestamp() - timedelta(seconds=120),
+                    (Offer.status == "PENDING")
+                    | (Offer.created_at > func.clock_timestamp() - timedelta(seconds=120)),
                 )
             )
-        )
+        ).all()
+        if any(status == "PENDING" for _, status in history):
+            return
+        recent = {rid for rid, _ in history}
         for rid, _ in await prioritize(db, order, candidates, recent):
             reserved = await db.scalar(
                 update(Rider)

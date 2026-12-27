@@ -52,7 +52,9 @@ async def generate(question, tools, used):
                 parts.append(
                     types.Part.from_function_response(name=call.name, response=tools[call.name]())
                 )
-            history.append(types.Content(role="tool", parts=parts))
+            # Gemini accepts user or model turns. Preserve the model's entire
+            # function call above and return tool results in a user turn.
+            history.append(types.Content(role="user", parts=parts))
     return ""
 
 

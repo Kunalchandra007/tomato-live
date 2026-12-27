@@ -39,7 +39,7 @@ class Status(BaseModel):
     status: str = Field(examples=["READY"])
 
 
-async def describe(order):
+async def describe(order, tracking=None):
     fields = {
         key: getattr(order, key)
         for key in (
@@ -53,7 +53,7 @@ async def describe(order):
             "items",
         )
     }
-    fields["eta_seconds"] = (await current(order))["eta_seconds"]
+    fields["eta_seconds"] = (tracking or await current(order))["eta_seconds"]
     return fields
 
 
@@ -130,11 +130,11 @@ async def read_order(id: UUID, user: Current):
 async def change_status(id: UUID, body: Status, user: Current):
     async with Session.begin() as db:
         order = await transition(db, str(id), body.status, user)
-    await publish(order, "status")
+    tracking = await publish(order, "status")
     if order.status == "READY":
-        await enqueue(order.id)
+        await enqueue(order.id, (order.pickup_lat, order.pickup_lng))
     if order.status in {"CANCELLED", "DELIVERED"}:
         from app.modules.dispatch.service import requeue_waiting
 
         await requeue_waiting()
-    return await describe(order)
+    return await describe(order, tracking)

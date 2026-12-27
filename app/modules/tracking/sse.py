@@ -67,6 +67,7 @@ async def publish(order, kind):
                 await pipe.execute()
         data = await snapshot(order, earlier)
         await redis.publish(f"order:{order.id}", frame(kind, data))
+        return data
     except RedisError:
         logging.warning("Tracking unavailable for order %s", order.id)
 
