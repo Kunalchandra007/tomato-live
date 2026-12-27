@@ -1,7 +1,25 @@
 import time
+from datetime import datetime, UTC
 
 from app.config import settings
 from app.redis import redis
+
+# The fixed route leg is cached on assignment and status changes. Compute only the
+# moving leg here and fan out on the Redis server within the same ping pipeline.
+FANOUT = r"""
+local lat, lng = tonumber(ARGV[1]), tonumber(ARGV[2])
+for _, id in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+    local route = redis.call('HMGET', 'order:'..id..':route', 'lat','lng','remaining','status')
+    if route[1] then
+        local a, b = math.rad(lat), math.rad(tonumber(route[1]))
+        local h = math.sin((a-b)/2)^2 + math.cos(a)*math.cos(b)*math.sin(math.rad(lng-tonumber(route[2]))/2)^2
+        local leg = 12742000 * math.asin(math.sqrt(math.min(1,h))) * 1.3 / 6
+        local data = cjson.encode({order_id=id, status=route[4], rider={lat=lat,lng=lng},
+                                   at=ARGV[3], eta_seconds=math.floor(leg+tonumber(route[3])+0.5)})
+        redis.call('PUBLISH', 'order:'..id, 'event: location\ndata: '..data..'\n\n')
+    end
+end
+"""
 
 
 def geo_lat(lat):
@@ -15,6 +33,7 @@ async def ping(rider_id, point):
         pipe.geoadd("riders:geo", [point.lng, geo_lat(point.lat), rider_id])
         pipe.zadd("riders:seen", {rider_id: now})
         pipe.hset(f"rider:{rider_id}:pos", mapping={"lat": point.lat, "lng": point.lng, "at": now})
+        pipe.eval(FANOUT, 1, f"rider:{rider_id}:orders", point.lat, point.lng, datetime.now(UTC).isoformat())
         await pipe.execute()
 
 

@@ -1,6 +1,5 @@
 from datetime import timedelta
 
-from redis.exceptions import RedisError
 from sqlalchemy import select, update, func
 
 from app.config import settings
@@ -9,7 +8,7 @@ from app.errors import Problem
 from app.models import Order, Offer, OrderEvent, Rider, uid
 from app.modules.orders.state_machine import locked_order, release
 from app.modules.riders.location import nearby
-from app.redis import redis
+from app.modules.tracking.sse import publish
 from . import enqueue
 
 
@@ -77,10 +76,7 @@ async def accept(rider_id, offer_id):
         order.rider_id = rider_id
         order.assigned_at = func.clock_timestamp()
         db.add(OrderEvent(order_id=oid, type="ASSIGNED", data={"rider_id": rider_id}))
-    try:
-        await redis.sadd(f"rider:{rider_id}:orders", oid)
-    except RedisError:
-        pass
+    await publish(order, "assigned")
     return order
 
 

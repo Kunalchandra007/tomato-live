@@ -11,6 +11,7 @@ from app.db import Session
 from app.errors import Problem
 from app.models import IdempotencyKey, Order, OrderEvent, User, uid
 from app.modules.dispatch import enqueue
+from app.modules.tracking.sse import current, publish
 from app.schemas import Point
 from app.security import Current, require
 from .state_machine import authorize, transition
@@ -36,8 +37,10 @@ class Status(BaseModel):
 
 
 async def describe(order):
-    return {key: getattr(order, key) for key in ("id", "status", "customer_id", "restaurant_id",
-                                                "payment_status", "rider_id", "total", "items")}
+    fields = {key: getattr(order, key) for key in ("id", "status", "customer_id", "restaurant_id",
+                                                  "payment_status", "rider_id", "total", "items")}
+    fields["eta_seconds"] = (await current(order))["eta_seconds"]
+    return fields
 
 
 async def create(db, body, key, customer):
@@ -99,6 +102,7 @@ async def change_status(id: UUID, body: Status, user: Current):
         order = await transition(db, str(id), body.status, user)
     if order.status == "READY":
         await enqueue(order.id)
+    await publish(order, "status")
     if order.status in {"CANCELLED", "DELIVERED"}:
         from app.modules.dispatch.service import requeue_waiting
         await requeue_waiting()
